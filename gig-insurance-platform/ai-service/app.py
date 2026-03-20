@@ -1,19 +1,27 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
-import pickle
-import numpy as np
-import os
+import pickle, numpy as np, os
 
 app = Flask(__name__)
 CORS(app)
 
-# Load trained model
 MODEL_PATH = 'models/risk_model.pkl'
 model = None
-
 if os.path.exists(MODEL_PATH):
     with open(MODEL_PATH, 'rb') as f:
         model = pickle.load(f)
+
+CITY_RISK = {'Mumbai': 75, 'Bangalore': 45, 'Delhi': 60, 'Chennai': 55,
+             'Kolkata': 70, 'Hyderabad': 50, 'Pune': 40}
+ZONE_RISK = {'North': 50, 'South': 45, 'East': 55, 'West': 60, 'Central': 40}
+
+def extract_features(city, zone, income, rainfall=0, aqi=0, flood_risk=0):
+    city_score = CITY_RISK.get(city, 50)
+    zone_score = ZONE_RISK.get(zone, 50)
+    income_factor = min(income / 1000, 2.0)
+    rain_factor = min(rainfall / 100, 1.0)
+    aqi_factor = min(aqi / 500, 1.0)
+    return [city_score, zone_score, income_factor, income, rain_factor, aqi_factor, float(flood_risk)]
 
 @app.route('/health', methods=['GET'])
 def health():
@@ -22,52 +30,52 @@ def health():
 @app.route('/calculate-risk', methods=['POST'])
 def calculate_risk():
     try:
-        data = request.json
-        city = data.get('city', '')
-        working_zone = data.get('workingZone', '')
-        avg_income = data.get('averageDailyIncome', 500)
-        
-        # Feature engineering
-        features = extract_features(city, working_zone, avg_income)
-        
+        d = request.json
+        city = d.get('city', '')
+        zone = d.get('workingZone', '')
+        income = float(d.get('averageDailyIncome', 500))
+        rainfall = float(d.get('rainfall', 0))
+        aqi = float(d.get('aqi', 0))
+        flood_risk = float(d.get('floodRisk', 0))
+
+        features = extract_features(city, zone, income, rainfall, aqi, flood_risk)
+
         if model:
-            risk_score = model.predict([features])[0]
+            risk_score = float(model.predict([features])[0])
         else:
-            # Fallback calculation
-            risk_score = calculate_risk_fallback(city, working_zone, avg_income)
-        
-        risk_score = max(0, min(100, risk_score))
-        
+            cs, zs, inc_f, _, rf, aqif, fl = features
+            risk_score = cs * 0.35 + zs * 0.25 + inc_f * 10 + rf * 15 + aqif * 10 + fl * 5
+
+        risk_score = round(max(0, min(100, risk_score)), 2)
+        weekly_premium = round(30 + (risk_score / 100) * 20)
+
         return jsonify({
-            'riskScore': float(risk_score),
+            'riskScore': risk_score,
+            'weeklyPremium': weekly_premium,
+            'riskLevel': 'HIGH' if risk_score > 65 else 'MEDIUM' if risk_score > 40 else 'LOW',
             'city': city,
-            'workingZone': working_zone
+            'workingZone': zone
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-def extract_features(city, working_zone, avg_income):
-    # City risk mapping
-    city_risk = {
-        'Mumbai': 75, 'Bangalore': 45, 'Delhi': 60, 'Chennai': 55,
-        'Kolkata': 70, 'Hyderabad': 50, 'Pune': 40
-    }
-    
-    # Zone risk mapping
-    zone_risk = {
-        'North': 50, 'South': 45, 'East': 55, 'West': 60, 'Central': 40
-    }
-    
-    city_score = city_risk.get(city, 50)
-    zone_score = zone_risk.get(working_zone, 50)
-    income_factor = min(avg_income / 1000, 1.0)
-    
-    return [city_score, zone_score, income_factor, avg_income]
-
-def calculate_risk_fallback(city, working_zone, avg_income):
-    features = extract_features(city, working_zone, avg_income)
-    base_risk = (features[0] * 0.5 + features[1] * 0.3 + features[2] * 20)
-    return base_risk
+@app.route('/batch-risk', methods=['POST'])
+def batch_risk():
+    """Calculate risk for multiple workers at once."""
+    try:
+        workers = request.json.get('workers', [])
+        results = []
+        for w in workers:
+            features = extract_features(
+                w.get('city', ''), w.get('workingZone', ''),
+                float(w.get('averageDailyIncome', 500))
+            )
+            score = float(model.predict([features])[0]) if model else (features[0] * 0.5 + features[1] * 0.3)
+            score = round(max(0, min(100, score)), 2)
+            results.append({'workerId': w.get('workerId'), 'riskScore': score})
+        return jsonify({'results': results})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5001, debug=True)
+    app.run(host='0.0.0.0', port=5001, debug=False)

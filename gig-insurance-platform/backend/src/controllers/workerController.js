@@ -1,48 +1,67 @@
 const Worker = require('../models/Worker');
+const jwt = require('jsonwebtoken');
 const axios = require('axios');
+
+const signToken = (id) =>
+  jwt.sign({ id, role: 'worker' }, process.env.JWT_SECRET, { expiresIn: '7d' });
 
 exports.registerWorker = async (req, res) => {
   try {
-    const { name, phone, email, city, deliveryPlatform, workingZone, averageDailyIncome, upiId } = req.body;
+    const { name, phone, email, password, city, deliveryPlatform, workingZone, averageDailyIncome, upiId } = req.body;
 
-    const existingWorker = await Worker.findOne({ $or: [{ email }, { phone }] });
-    if (existingWorker) {
-      return res.status(400).json({ error: 'Worker already registered' });
-    }
+    if (await Worker.findOne({ $or: [{ email }, { phone }] }))
+      return res.status(400).json({ error: 'Worker already registered with this email or phone' });
 
-    const riskResponse = await axios.post(`${process.env.AI_SERVICE_URL}/calculate-risk`, {
+    const riskRes = await axios.post(`${process.env.AI_SERVICE_URL}/calculate-risk`, {
       city, workingZone, averageDailyIncome
     }).catch(() => ({ data: { riskScore: 50 } }));
 
-    const worker = new Worker({
-      name, phone, email, city, deliveryPlatform, workingZone,
-      averageDailyIncome, upiId, riskScore: riskResponse.data.riskScore
+    const worker = await Worker.create({
+      name, phone, email, password, city, deliveryPlatform,
+      workingZone, averageDailyIncome, upiId,
+      riskScore: riskRes.data.riskScore
     });
 
-    await worker.save();
-    res.status(201).json({ message: 'Worker registered successfully', worker });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+    const token = signToken(worker._id);
+    const workerObj = worker.toObject();
+    delete workerObj.password;
+    res.status(201).json({ token, worker: workerObj });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+exports.loginWorker = async (req, res) => {
+  try {
+    const { phone, password } = req.body;
+    const worker = await Worker.findOne({ phone });
+    if (!worker || !(await worker.comparePassword(password)))
+      return res.status(401).json({ error: 'Invalid phone or password' });
+
+    const token = signToken(worker._id);
+    const workerObj = worker.toObject();
+    delete workerObj.password;
+    res.json({ token, worker: workerObj });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 };
 
 exports.getWorkerProfile = async (req, res) => {
   try {
-    const worker = await Worker.findById(req.params.id);
-    if (!worker) {
-      return res.status(404).json({ error: 'Worker not found' });
-    }
+    const worker = await Worker.findById(req.params.id).select('-password');
+    if (!worker) return res.status(404).json({ error: 'Worker not found' });
     res.json(worker);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 };
 
 exports.getAllWorkers = async (req, res) => {
   try {
-    const workers = await Worker.find().sort({ createdAt: -1 });
+    const workers = await Worker.find().select('-password').sort({ createdAt: -1 });
     res.json(workers);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 };

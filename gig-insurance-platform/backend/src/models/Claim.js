@@ -9,10 +9,8 @@ const claimSchema = new mongoose.Schema({
   payoutAmount: { type: Number, required: true },
   status: { type: String, enum: ['pending', 'approved', 'rejected', 'paid'], default: 'pending' },
   fraudScore: { type: Number, default: 0 },
-  location: {
-    latitude: Number,
-    longitude: Number
-  },
+  fraudFlag: { type: String, enum: ['SAFE', 'SUSPICIOUS', 'FRAUD'], default: 'SAFE' },
+  location: { latitude: Number, longitude: Number },
   createdAt: { type: Date, default: Date.now },
   processedAt: Date
 });

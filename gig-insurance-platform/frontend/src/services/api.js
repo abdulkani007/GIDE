@@ -2,13 +2,19 @@ import axios from 'axios';
 
 const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000/api';
 
-const api = axios.create({
-  baseURL: API_BASE_URL,
-  headers: { 'Content-Type': 'application/json' }
+const api = axios.create({ baseURL: API_BASE_URL, headers: { 'Content-Type': 'application/json' } });
+
+api.interceptors.request.use(config => {
+  const workerToken = localStorage.getItem('workerToken');
+  const adminToken = localStorage.getItem('adminToken');
+  const token = adminToken || workerToken;
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
 });
 
 export const workerAPI = {
   register: (data) => api.post('/workers/register', data),
+  login: (data) => api.post('/workers/login', data),
   getProfile: (id) => api.get(`/workers/${id}`),
   getAll: () => api.get('/workers')
 };
@@ -27,8 +33,11 @@ export const claimAPI = {
 };
 
 export const adminAPI = {
+  login: (data) => api.post('/admin/login', data),
   getDashboard: () => api.get('/admin/dashboard'),
-  getDisruptions: () => api.get('/admin/disruptions')
+  getAnalytics: () => api.get('/admin/analytics'),
+  getDisruptions: () => api.get('/admin/disruptions'),
+  getWorkers: () => api.get('/admin/workers')
 };
 
 export default api;

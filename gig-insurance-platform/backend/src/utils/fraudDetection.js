@@ -1,47 +1,26 @@
 const Claim = require('../models/Claim');
 const Worker = require('../models/Worker');
 
-exports.detectFraud = async ({ workerId, policyId, location, disruptionType, city }) => {
-  let fraudScore = 0;
+exports.detectFraud = async ({ workerId, location, city, lostHours = 0 }) => {
+  let score = 0;
 
-  try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const duplicateClaims = await Claim.countDocuments({
-      workerId, createdAt: { $gte: today }
-    });
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
 
-    if (duplicateClaims > 0) {
-      fraudScore += 40;
-    }
+  const [duplicateToday, weekClaims, worker] = await Promise.all([
+    Claim.countDocuments({ workerId, createdAt: { $gte: today } }),
+    Claim.countDocuments({ workerId, createdAt: { $gte: new Date(Date.now() - 7 * 86400000) } }),
+    Worker.findById(workerId)
+  ]);
 
-    const weekAgo = new Date();
-    weekAgo.setDate(weekAgo.getDate() - 7);
-    const recentClaims = await Claim.countDocuments({
-      workerId, createdAt: { $gte: weekAgo }
-    });
+  if (duplicateToday > 0) score += 40;
+  if (weekClaims > 2) score += 30;
+  if (!location?.latitude || !location?.longitude) score += 20;
+  if (worker && worker.city !== city) score += 30;
+  if (lostHours > 10) score += 15;
 
-    if (recentClaims > 2) {
-      fraudScore += 30;
-    }
+  score = Math.min(score, 100);
 
-    if (!location || !location.latitude || !location.longitude) {
-      fraudScore += 20;
-    }
-
-    const worker = await Worker.findById(workerId);
-    if (worker && worker.city !== city) {
-      fraudScore += 30;
-    }
-
-    if (location && location.lostHours > 10) {
-      fraudScore += 15;
-    }
-
-  } catch (error) {
-    console.error('Fraud detection error:', error);
-    fraudScore = 50;
-  }
-
-  return Math.min(fraudScore, 100);
+  const flag = score > 70 ? 'FRAUD' : score > 30 ? 'SUSPICIOUS' : 'SAFE';
+  return { score, flag };
 };
